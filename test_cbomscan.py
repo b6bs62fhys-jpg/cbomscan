@@ -561,3 +561,109 @@ def test_pqc_families_false_positives_and_hybrid_posture(tmp_path):
             assert cp["algorithmProperties"]["primitive"] in cbomscan.CDX16_PRIMITIVES, (name, cp)
         elif cp["assetType"] == "protocol":
             assert cp["protocolProperties"]["type"] in valid_proto, (name, cp)
+
+
+def test_cli_entrypoint_and_version_sync():
+    assert cbomscan.VERSION == "1.1.0"
+    pyproject = open(os.path.join(HERE, "pyproject.toml")).read()
+    assert f'version = "{cbomscan.VERSION}"' in pyproject
+
+    with pytest.raises(SystemExit) as exc:
+        cbomscan.main(["--version"])
+    assert exc.value.code == 0
+
+    cli_bin = os.path.join(os.path.dirname(sys.executable), "cbomscan")
+    if os.path.exists(cli_bin):
+        r = subprocess.run([cli_bin, "--version"], capture_output=True, text=True)
+        assert r.returncode == 0 and f"cbomscan {cbomscan.VERSION}" in r.stdout
+
+
+def test_policy_gate_fail_on_scan_and_image(tmp_path):
+    key = tmp_path / "k.pem"
+
+    # 1. RSA binary (quantum-vulnerable, non-hybrid, not deprecated)
+    f_rsa = tmp_path / "rsa.bin"
+    f_rsa.write_bytes(b"\x00" * 16 + bytes.fromhex("06092a864886f70d010101"))
+    o_rsa = tmp_path / "rsa.cbom.json"
+    assert run("scan", str(f_rsa), "-o", str(o_rsa), "--key", str(key), "--fail-on", "none").returncode == 0
+    assert run("scan", str(f_rsa), "-o", str(o_rsa), "--key", str(key), "--fail-on", "deprecated").returncode == 0
+
+    o_qv = tmp_path / "rsa_qv.cbom.json"
+    r_qv = run("scan", str(f_rsa), "-o", str(o_qv), "--key", str(key), "--fail-on", "quantum-vulnerable")
+    assert r_qv.returncode == 2 and "POLICY FAIL (quantum-vulnerable)" in r_qv.stderr
+    assert o_qv.exists() and (tmp_path / "rsa_qv.cbom.json.sig").exists()
+    assert run("verify", str(o_qv), "--target", str(f_rsa)).returncode == 0
+
+    # 2. MD5-only binary (deprecated, symmetric-or-hash-only -> passes non-hybrid)
+    f_md5 = tmp_path / "md5.bin"
+    f_md5.write_bytes(b"\x00" * 16 + bytes.fromhex("78a46ad756b7c7e8"))
+    o_md5 = tmp_path / "md5.cbom.json"
+    assert run("scan", str(f_md5), "-o", str(o_md5), "--key", str(key), "--fail-on", "non-hybrid").returncode == 0
+    r_dep = run("scan", str(f_md5), "-o", str(o_md5), "--key", str(key), "--fail-on", "deprecated")
+    assert r_dep.returncode == 2 and "POLICY FAIL (deprecated)" in r_dep.stderr
+    assert run("verify", str(o_md5), "--target", str(f_md5)).returncode == 0
+
+    # 3. Hybrid binary vs PQC-only binary on --fail-on non-hybrid
+    f_hyb = tmp_path / "hyb.bin"
+    f_hyb.write_bytes(b"\x00" * 16 + b"X25519MLKEM768\x00")
+    assert run("scan", str(f_hyb), "-o", str(tmp_path / "hyb.json"), "--key", str(key), "--fail-on", "non-hybrid").returncode == 0
+
+    f_pqc = tmp_path / "pqc.bin"
+    f_pqc.write_bytes(b"\x00" * 16 + bytes.fromhex("0609608648016503040402"))
+    assert run("scan", str(f_pqc), "-o", str(tmp_path / "pqc_qv.json"), "--key", str(key), "--fail-on", "quantum-vulnerable").returncode == 0
+    r_nh = run("scan", str(f_pqc), "-o", str(tmp_path / "pqc_nh.json"), "--key", str(key), "--fail-on", "non-hybrid")
+    assert r_nh.returncode == 2 and "POLICY FAIL (non-hybrid)" in r_nh.stderr
+
+    # 4. scan-image with --fail-on writes all reports + signatures before exiting 2
+    fw = tmp_path / "fw_gate"
+    fw.mkdir()
+    (fw / "ok_hyb.elf").write_bytes(b"\x7fELF" + b"\x00" * 32 + b"X25519MLKEM768\x00")
+    (fw / "bad_rsa.elf").write_bytes(b"\x7fELF" + b"\x00" * 32 + bytes.fromhex("06092a864886f70d010101"))
+    out_img = tmp_path / "out_gate"
+    r_img = run("scan-image", str(fw), "-o", str(out_img), "--key", str(key), "--fail-on", "non-hybrid")
+    assert r_img.returncode == 2 and "POLICY FAIL (non-hybrid)" in r_img.stderr
+    assert (out_img / "summary.md").exists() and (out_img / "summary.csv").exists()
+    assert (out_img / "cboms" / "bad_rsa.elf.cbom.json.sig").exists()
+
+
+def test_sarif_export_scan_and_scan_image(tmp_path):
+    key = tmp_path / "k.pem"
+
+    # 1. Single scan with RSA + MD5 + --sarif + --fail-on quantum-vulnerable
+    f_mix = tmp_path / "mix.bin"
+    f_mix.write_bytes(b"\x00" * 16 + bytes.fromhex("06092a864886f70d010101") + b"\x00" * 16 + bytes.fromhex("78a46ad756b7c7e8"))
+    out_cbom = tmp_path / "mix.cbom.json"
+    out_sarif = tmp_path / "mix.sarif"
+    r = run("scan", str(f_mix), "-o", str(out_cbom), "--key", str(key), "--sarif", str(out_sarif), "--fail-on", "quantum-vulnerable")
+    assert r.returncode == 2
+    assert out_cbom.exists() and (tmp_path / "mix.cbom.json.sig").exists() and out_sarif.exists()
+
+    sarif = json.loads(out_sarif.read_text())
+    assert sarif["$schema"] == "https://json.schemastore.org/sarif-2.1.0.json"
+    assert sarif["version"] == "2.1.0"
+    run0 = sarif["runs"][0]
+    driver = run0["tool"]["driver"]
+    assert driver["name"] == "cbomscan" and driver["version"] == cbomscan.VERSION
+    rule_ids = {rule["id"] for rule in driver["rules"]}
+    assert rule_ids == {"cbomscan/quantum-vulnerable", "cbomscan/deprecated-crypto", "cbomscan/non-hybrid-pqc"}
+
+    res_by_rule = {res["ruleId"]: res for res in run0["results"]}
+    assert set(res_by_rule.keys()) == rule_ids
+    assert res_by_rule["cbomscan/deprecated-crypto"]["level"] == "error"
+    for res in run0["results"]:
+        loc = res["locations"][0]["physicalLocation"]
+        assert loc["artifactLocation"]["uri"]
+        assert isinstance(loc["region"]["byteOffset"], int) and loc["region"]["byteOffset"] >= 0
+        assert res["message"]["text"] and res["properties"]["recommendation"]
+
+    # 2. scan-image with hybrid ELF + classic ELF -> only classic ELF gets non-hybrid-pqc
+    fw = tmp_path / "fw_sarif"
+    fw.mkdir()
+    (fw / "hybrid.elf").write_bytes(b"\x7fELF" + b"\x00" * 32 + b"X25519MLKEM768\x00")
+    (fw / "classic.elf").write_bytes(b"\x7fELF" + b"\x00" * 32 + bytes.fromhex("06092a864886f70d010101"))
+    out_img = tmp_path / "out_sarif"
+    img_sarif = tmp_path / "image.sarif"
+    assert run("scan-image", str(fw), "-o", str(out_img), "--key", str(key), "--sarif", str(img_sarif)).returncode == 0
+    img_doc = json.loads(img_sarif.read_text())
+    non_hyb = [r for r in img_doc["runs"][0]["results"] if r["ruleId"] == "cbomscan/non-hybrid-pqc"]
+    assert len(non_hyb) == 1 and non_hyb[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "classic.elf"

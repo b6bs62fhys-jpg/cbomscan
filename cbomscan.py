@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives import serialization
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 H = bytes.fromhex
 # (name, family, primitive, qvuln, pattern bytes, note)
 SIGS = [
@@ -512,6 +512,164 @@ def _cbom_summary(bom):
     return assets, vuln, needs, pqc
 
 
+POLICY_CHOICES = ("none", "quantum-vulnerable", "non-hybrid", "deprecated")
+DEPRECATED_ALGS = {"MD5", "SHA-1", "DES", "3DES", "RC4"}
+SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
+SARIF_RULES = [
+    {
+        "id": "cbomscan/quantum-vulnerable",
+        "name": "QuantumVulnerableCrypto",
+        "shortDescription": {"text": "Quantum-vulnerable public-key cryptography detected"},
+        "fullDescription": {"text": "Asymmetric algorithms (RSA, ECDSA/ECDH, DH, Ed25519/X25519) are vulnerable to Shor's algorithm on cryptographically relevant quantum computers."},
+        "help": {"text": "Plan migration to NIST FIPS 203/204/205 (ML-KEM, ML-DSA, SLH-DSA), BSI-recommended hybrid schemes (e.g. X25519MLKEM768), or conservative alternatives (HQC, Classic McEliece)."},
+        "defaultConfiguration": {"level": "warning"},
+        "properties": {"tags": ["security", "cryptography", "pqc", "cbom"], "security-severity": "6.5"},
+    },
+    {
+        "id": "cbomscan/deprecated-crypto",
+        "name": "DeprecatedCrypto",
+        "shortDescription": {"text": "Deprecated or broken cryptographic primitive detected"},
+        "fullDescription": {"text": "Legacy broken or deprecated primitives (MD5, SHA-1, DES, 3DES, RC4) should not be used for security-critical operations."},
+        "help": {"text": "Replace broken primitives with AES-GCM/ChaCha20-Poly1305 and SHA-256/SHA-384/SHA-3 unless explicitly verified as a non-security checksum."},
+        "defaultConfiguration": {"level": "error"},
+        "properties": {"tags": ["security", "cryptography", "deprecated", "cbom"], "security-severity": "7.5"},
+    },
+    {
+        "id": "cbomscan/non-hybrid-pqc",
+        "name": "NonHybridPqcPosture",
+        "shortDescription": {"text": "Binary lacks BSI-recommended hybrid PQC posture"},
+        "fullDescription": {"text": "Flags binaries using asymmetric cryptography without a hybrid classical + post-quantum combination (classical-only quantum-vulnerable or PQC-only without classical backup)."},
+        "help": {"text": "Adopt BSI-compliant hybrid schemes combining classical and PQC primitives (e.g. X25519 + ML-KEM-768, Ed25519 + ML-DSA) or combine lattice PQC with conservative families (SLH-DSA, HQC, Classic McEliece)."},
+        "defaultConfiguration": {"level": "warning"},
+        "properties": {"tags": ["security", "cryptography", "pqc", "bsi-hybrid", "cbom"], "security-severity": "5.0"},
+    },
+]
+
+
+def _first_occurrence_meta(comp):
+    """Return (offset, byte_length, elf_section) from the first occurrence of comp."""
+    occs = comp.get("evidence", {}).get("occurrences", [])
+    if not occs:
+        return 0, 1, None
+    occ = occs[0]
+    off = occ.get("offset", 0)
+    blen, sec = 1, None
+    ctx_raw = occ.get("additionalContext")
+    if isinstance(ctx_raw, str):
+        try:
+            ctx = json.loads(ctx_raw)
+            blen = max(len(bytes.fromhex(ctx.get("pattern_hex", ""))) or 1, 1)
+            sec = ctx.get("elf_section")
+        except (ValueError, TypeError):
+            pass
+    return off, blen, sec
+
+
+def build_sarif(bom_entries):
+    """Build a SARIF 2.1.0 log dict from an iterable of (artifact_path, bom) pairs."""
+    results = []
+    for label, bom in sorted(bom_entries, key=lambda x: x[0]):
+        uri = label.replace("\\", "/")
+        assets, _, _, pqc = _cbom_summary(bom)
+        first_asym_off = 0
+        for c in assets:
+            name = c["name"]
+            fam = _prop(c, "cbomscan:family")
+            origin = _prop(c, "cbomscan:origin")
+            note = _prop(c, "cbomscan:note")
+            off, blen, sec = _first_occurrence_meta(c)
+            loc = [{"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"byteOffset": off, "byteLength": blen}}}]
+            if _prop(c, "cbomscan:quantum-vulnerable") == "true":
+                if first_asym_off == 0:
+                    first_asym_off = off
+                rec = "Migrate to NIST PQC (ML-KEM/ML-DSA/SLH-DSA) or BSI hybrid (e.g. X25519MLKEM768)."
+                results.append({
+                    "ruleId": "cbomscan/quantum-vulnerable",
+                    "level": "warning",
+                    "message": {"text": f"{name} ({fam}, {origin}) detected at byte offset {off} in {uri}. {rec}"},
+                    "locations": loc,
+                    "properties": {"asset": name, "family": fam, "origin": origin, "byteOffset": off, "elfSection": sec, "recommendation": rec},
+                })
+            elif fam in PQC_FAMILIES and first_asym_off == 0:
+                first_asym_off = off
+            if name in DEPRECATED_ALGS or fam in DEPRECATED_ALGS:
+                is_checksum_note = "nicht sicherheitsrelevant" in note
+                rec = "Verify non-security checksum usage or replace with SHA-256/SHA-3/AES-GCM."
+                results.append({
+                    "ruleId": "cbomscan/deprecated-crypto",
+                    "level": "warning" if is_checksum_note else "error",
+                    "message": {"text": f"Deprecated primitive {name} ({origin}) detected at byte offset {off} in {uri}. {rec}"},
+                    "locations": loc,
+                    "properties": {"asset": name, "family": fam, "origin": origin, "byteOffset": off, "elfSection": sec, "recommendation": rec},
+                })
+        if pqc["posture"] not in ("hybrid-pqc", "symmetric-or-hash-only", "none"):
+            rec = "Adopt BSI-recommended hybrid PQC (classical + PQC, e.g. X25519 + ML-KEM-768)."
+            detail = f" ({pqc['pqc_note']})" if pqc["pqc_note"] else ""
+            results.append({
+                "ruleId": "cbomscan/non-hybrid-pqc",
+                "level": "warning",
+                "message": {"text": f"Binary {uri} has non-hybrid PQC posture '{pqc['posture']}'{detail}. {rec}"},
+                "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri}, "region": {"byteOffset": first_asym_off, "byteLength": 1}}}],
+                "properties": {
+                    "pqcPosture": pqc["posture"],
+                    "pqcDiversity": pqc["pqc_diversity"],
+                    "pqcFamilies": pqc["pqc_families"],
+                    "hybridReady": pqc["hybrid_ready"],
+                    "recommendation": rec,
+                },
+            })
+    return {
+        "$schema": SARIF_SCHEMA,
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "cbomscan",
+                    "version": VERSION,
+                    "informationUri": "https://github.com/b6bs62fhys-jpg/cbomscan",
+                    "rules": SARIF_RULES,
+                },
+            },
+            "results": results,
+        }],
+    }
+
+
+def write_sarif(bom_entries, sarif_path):
+    """Write a SARIF 2.1.0 report to sarif_path."""
+    os.makedirs(os.path.dirname(os.path.abspath(sarif_path)), exist_ok=True)
+    with open(sarif_path, "w") as fh:
+        json.dump(build_sarif(bom_entries), fh, indent=1)
+
+
+def _evaluate_policy(policy, bom_entries):
+    """Return a list of policy violation descriptions for (label, bom) entries."""
+    if not policy or policy == "none":
+        return []
+    violations = []
+    for label, bom in bom_entries:
+        assets, vuln, _, pqc = _cbom_summary(bom)
+        if policy == "quantum-vulnerable" and vuln:
+            violations.append(f"{label}: quantum-vulnerable ({', '.join(vuln)})")
+        elif policy == "non-hybrid" and pqc["posture"] not in ("hybrid-pqc", "symmetric-or-hash-only", "none"):
+            violations.append(f"{label}: non-hybrid posture ({pqc['posture']})")
+        elif policy == "deprecated":
+            dep = [c["name"] for c in assets if c["name"] in DEPRECATED_ALGS or _prop(c, "cbomscan:family") in DEPRECATED_ALGS]
+            if dep:
+                violations.append(f"{label}: deprecated crypto ({', '.join(dep)})")
+    return violations
+
+
+def _enforce_policy(policy, bom_entries):
+    """Exit with code 2 and a POLICY FAIL message on stderr if policy is violated."""
+    violations = _evaluate_policy(policy, bom_entries)
+    if violations:
+        sample = "; ".join(violations[:10])
+        more = f" (+{len(violations) - 10} more)" if len(violations) > 10 else ""
+        print(f"POLICY FAIL ({policy}): {len(violations)} violation(s) — {sample}{more}", file=sys.stderr)
+        sys.exit(2)
+
+
 def cmd_scan(a):
     try:
         bom = scan(a.file)
@@ -519,8 +677,11 @@ def cmd_scan(a):
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
     write_signed_cbom(bom, a.o, a.key)
+    if getattr(a, "sarif", None):
+        write_sarif([(a.file, bom)], a.sarif)
     assets, vuln, _, pqc = _cbom_summary(bom)
     print(f"{a.file}: {len(assets)} crypto assets, pqc-posture: {pqc['posture']}, quantum-vulnerable: {', '.join(vuln) or 'none found'}")
+    _enforce_policy(getattr(a, "fail_on", "none"), [(a.file, bom)])
 
 
 def _non_colliding_files(img_path, off):
@@ -644,6 +805,7 @@ def cmd_scan_image(a):
         for rel, reason in skipped:
             print(f"WARNING: skipped {rel} ({reason})", file=sys.stderr)
         rows = []
+        bom_entries = []
         contains_counts = {}
         uses_counts = {}
         qvuln_counts = {}
@@ -658,6 +820,7 @@ def cmd_scan_image(a):
             safe_name = rel.replace(os.sep, "__").replace(" ", "_") + ".cbom.json"
             cbom_path = os.path.join(cbom_dir, safe_name)
             write_signed_cbom(bom, cbom_path, a.key)
+            bom_entries.append((rel, bom))
             assets, vuln, needs, pqc = _cbom_summary(bom)
             contains = [c["name"] for c in assets if _prop(c, "cbomscan:origin") == "enthält"]
             uses = [c["name"] for c in assets if _prop(c, "cbomscan:origin") == "nutzt"]
@@ -720,8 +883,11 @@ def cmd_scan_image(a):
             lines.append(f"| `{r['file']}` | {r['crypto_assets']} | {r['contains'] or '–'} | {r['uses'] or '–'} | {r['quantum_vulnerable'] or '–'} | {r['pqc_posture']} | {r['notes'] or '–'} | {r['needs'] or '–'} |")
     with open(md_path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
+    if getattr(a, "sarif", None):
+        write_sarif(bom_entries, a.sarif)
     skip_note = f", skipped: {len(skipped)}" if skipped else ""
     print(f"{target_name}: {len(rows)} ELF files, {sum(1 for r in rows if r['crypto_assets'] > 0)} with crypto (enthält: {n_contains}, nur nutzt: {n_uses_only}){skip_note}, summary in {a.o}")
+    _enforce_policy(getattr(a, "fail_on", "none"), bom_entries)
 
 
 def _verify_occurrence(data, occ):
@@ -778,11 +944,34 @@ def cmd_verify(a):
     sys.exit(0 if ok and bad == 0 else 1)
 
 
-if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog="cbomscan",
+        description="Find cryptography in binaries/firmware and emit signed CycloneDX 1.6 CBOMs.",
+    )
     ap.add_argument("--version", action="version", version=f"cbomscan {VERSION}")
     sp = ap.add_subparsers(dest="c", required=True)
-    s = sp.add_parser("scan"); s.add_argument("file"); s.add_argument("-o", required=True); s.add_argument("--key", default="signing.pem"); s.set_defaults(f=cmd_scan)
-    si = sp.add_parser("scan-image"); si.add_argument("target"); si.add_argument("-o", required=True); si.add_argument("--key", default="signing.pem"); si.set_defaults(f=cmd_scan_image)
-    v = sp.add_parser("verify"); v.add_argument("cbom"); v.add_argument("--target", required=True); v.set_defaults(f=cmd_verify)
-    a = ap.parse_args(); a.f(a)
+    s = sp.add_parser("scan")
+    s.add_argument("file")
+    s.add_argument("-o", required=True)
+    s.add_argument("--key", default="signing.pem")
+    s.add_argument("--fail-on", choices=POLICY_CHOICES, default="none")
+    s.add_argument("--sarif", help="Write an additional SARIF 2.1.0 report to this path")
+    s.set_defaults(f=cmd_scan)
+    si = sp.add_parser("scan-image")
+    si.add_argument("target")
+    si.add_argument("-o", required=True)
+    si.add_argument("--key", default="signing.pem")
+    si.add_argument("--fail-on", choices=POLICY_CHOICES, default="none")
+    si.add_argument("--sarif", help="Write an additional SARIF 2.1.0 report to this path")
+    si.set_defaults(f=cmd_scan_image)
+    v = sp.add_parser("verify")
+    v.add_argument("cbom")
+    v.add_argument("--target", required=True)
+    v.set_defaults(f=cmd_verify)
+    a = ap.parse_args(argv)
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()

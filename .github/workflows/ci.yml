@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python-version: ["3.9", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install cbomscan (editable + dev)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run pytest suite
+        run: pytest -v
+
+      - name: CLI smoke test (scan, --sarif, --fail-on, verify)
+        run: |
+          cbomscan --version
+          python - <<'PY'
+          import json, os, subprocess, tempfile
+
+          with tempfile.TemporaryDirectory() as tmp:
+              target = os.path.join(tmp, "sample.bin")
+              cbom = os.path.join(tmp, "sample.cbom.json")
+              sarif = os.path.join(tmp, "sample.sarif")
+              key = os.path.join(tmp, "signing.pem")
+              with open(target, "wb") as fh:
+                  fh.write(b"\x00" * 16 + bytes.fromhex("06092a864886f70d010101") + b"\x00" * 16)
+
+              r = subprocess.run(
+                  ["cbomscan", "scan", target, "-o", cbom, "--key", key,
+                   "--sarif", sarif, "--fail-on", "quantum-vulnerable"],
+                  capture_output=True, text=True,
+              )
+              assert r.returncode == 2, (r.returncode, r.stdout, r.stderr)
+              assert "POLICY FAIL" in r.stderr, r.stderr
+              assert os.path.exists(cbom) and os.path.exists(cbom + ".sig") and os.path.exists(sarif)
+
+              doc = json.load(open(sarif))
+              assert doc["version"] == "2.1.0" and len(doc["runs"][0]["results"]) >= 1
+
+              rv = subprocess.run(["cbomscan", "verify", cbom, "--target", target], capture_output=True, text=True)
+              assert rv.returncode == 0, (rv.returncode, rv.stdout, rv.stderr)
+              print("CLI smoke test OK:", rv.stdout.strip().replace("\n", " | "))
+          PY
