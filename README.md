@@ -8,7 +8,7 @@ Every finding carries re-checkable byte-level evidence (target SHA-256 hash, byt
 
 ## Installation
 
-Requires Python 3.9+.
+Requires Python 3.10+.
 
 ```bash
 # Install isolated CLI via pipx
