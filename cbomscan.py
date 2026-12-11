@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives import serialization
 
+VERSION = "1.0.0"
 H = bytes.fromhex
 # (name, family, primitive, qvuln, pattern bytes, note)
 SIGS = [
@@ -43,14 +44,37 @@ SIGS = [
     ("ML-DSA-44", "ML-DSA", "signature", False, H("0609608648016503040311"), "OID ML-DSA-44"),
     ("ML-DSA-65", "ML-DSA", "signature", False, H("0609608648016503040312"), "OID ML-DSA-65"),
     ("ML-DSA-87", "ML-DSA", "signature", False, H("0609608648016503040313"), "OID ML-DSA-87"),
+    # NIST FIPS 205 SLH-DSA DER OIDs (2.16.840.1.101.3.4.3.20..31)
+    ("SLH-DSA-SHA2-128s", "SLH-DSA", "signature", False, H("0609608648016503040314"), "OID SLH-DSA-SHA2-128s"),
+    ("SLH-DSA-SHA2-128f", "SLH-DSA", "signature", False, H("0609608648016503040315"), "OID SLH-DSA-SHA2-128f"),
+    ("SLH-DSA-SHA2-192s", "SLH-DSA", "signature", False, H("0609608648016503040316"), "OID SLH-DSA-SHA2-192s"),
+    ("SLH-DSA-SHA2-192f", "SLH-DSA", "signature", False, H("0609608648016503040317"), "OID SLH-DSA-SHA2-192f"),
+    ("SLH-DSA-SHA2-256s", "SLH-DSA", "signature", False, H("0609608648016503040318"), "OID SLH-DSA-SHA2-256s"),
+    ("SLH-DSA-SHA2-256f", "SLH-DSA", "signature", False, H("0609608648016503040319"), "OID SLH-DSA-SHA2-256f"),
+    ("SLH-DSA-SHAKE-128s", "SLH-DSA", "signature", False, H("060960864801650304031a"), "OID SLH-DSA-SHAKE-128s"),
+    ("SLH-DSA-SHAKE-128f", "SLH-DSA", "signature", False, H("060960864801650304031b"), "OID SLH-DSA-SHAKE-128f"),
+    ("SLH-DSA-SHAKE-192s", "SLH-DSA", "signature", False, H("060960864801650304031c"), "OID SLH-DSA-SHAKE-192s"),
+    ("SLH-DSA-SHAKE-192f", "SLH-DSA", "signature", False, H("060960864801650304031d"), "OID SLH-DSA-SHAKE-192f"),
+    ("SLH-DSA-SHAKE-256s", "SLH-DSA", "signature", False, H("060960864801650304031e"), "OID SLH-DSA-SHAKE-256s"),
+    ("SLH-DSA-SHAKE-256f", "SLH-DSA", "signature", False, H("060960864801650304031f"), "OID SLH-DSA-SHAKE-256f"),
+    # PQC NTT twiddle-factor tables (16-byte prefixes, LE & BE)
+    ("ML-KEM", "ML-KEM", "kem", False, H("ecfb0afd99fe13fad5058e051f01ca00"), "NTT zetas[0..7] LE (q=3329)"),
+    ("ML-KEM", "ML-KEM", "kem", False, H("fbecfd0afe99fa1305d5058e011f00ca"), "NTT zetas[0..7] BE (q=3329)"),
+    ("ML-DSA", "ML-DSA", "signature", False, H("f76400000231d8ff0315f8ff449e0300"), "NTT zetas[1..4] LE (q=8380417)"),
+    ("ML-DSA", "ML-DSA", "signature", False, H("000064f7ffd83102fff8150300039e44"), "NTT zetas[1..4] BE (q=8380417)"),
+    ("FN-DSA", "FN-DSA", "signature", False, H("fb0fd01e342bc82b301bf61083181f26"), "Falcon GMb[0..7] LE (q=12289)"),
+    ("FN-DSA", "FN-DSA", "signature", False, H("0ffb1ed02b342bc81b3010f61883261f"), "Falcon GMb[0..7] BE (q=12289)"),
 ]
 # printable-string evidence
 STRS = [
     ("RSA", "RSA", "pke", True, rb"TLS_RSA_WITH_[A-Z0-9_]+|rsa_pkcs1_[a-z0-9]+|RSA_PKCS1_[A-Z0-9_]+"),
     ("ECDSA/ECDH", "EC", "pke", True, rb"TLS_ECDHE_[A-Z0-9_]+|ecdsa_secp[0-9a-z]+|ECDSA"),
-    ("ML-KEM", "ML-KEM", "kem", False, rb"(?i)ml-?kem[-0-9]*|kyber[-0-9]*|X25519MLKEM768|mlkem[0-9]*"),
-    ("ML-DSA", "ML-DSA", "signature", False, rb"(?i)ml-?dsa[-0-9]*|dilithium[-0-9]*"),
-    ("SLH-DSA", "SLH-DSA", "signature", False, rb"(?i)slh-?dsa[-a-z0-9]*|sphincs\+?[-a-z0-9]*"),
+    ("ML-KEM", "ML-KEM", "kem", False, rb"(?i)\b(?:(?:x25519|secp256r1|secp384r1)?ml-?kem(?:-(?:512|768|1024)|[0-9]*)?|(?:x25519)?kyber[-_]?(?:512|768|1024))\b"),
+    ("ML-DSA", "ML-DSA", "signature", False, rb"(?i)\b(?:ml-?dsa(?:-(?:44|65|87)|[0-9]*)?|dilithium[-_]?[235])\b"),
+    ("FN-DSA", "FN-DSA", "signature", False, rb"(?i)\b(?:fn-?dsa(?:-(?:512|1024))?|falcon-(?:padded-)?(?:512|1024))\b"),
+    ("SLH-DSA", "SLH-DSA", "signature", False, rb"(?i)\b(?:slh-?dsa(?:-(?:sha2|shake)-(?:128|192|256)[sf])?|sphincs\+?-(?:sha2|shake|haraka)-(?:128|192|256)[sf](?:-(?:simple|robust))?)\b"),
+    ("HQC", "HQC", "kem", False, rb"(?i)\bhqc-(?:128|192|256|1|3|5)\b"),
+    ("Classic-McEliece", "Classic-McEliece", "kem", False, rb"(?i)\b(?:classic[-_ ]?mceliece(?:-[0-9]+f?)?|mceliece(?:348864|460896|6688128|6960119|8192128)f?)\b"),
 ]
 LIBS = re.compile(rb"(OpenSSL [0-9]\.[0-9.]+[a-z]?|libgcrypt [0-9.]+|Libgcrypt version [0-9.]+|mbed TLS [0-9.]+|wolfSSL [0-9.]+|GnuTLS [0-9.]+|libsodium [0-9.]+|BoringSSL|LibreSSL [0-9.]+)", re.I)
 
@@ -86,14 +110,18 @@ SYMRULES = [
     (re.compile(r"^(mbedtls_sha1|SHA1_|wc_Sha_|sha1_)"), "SHA-1", "SHA-1", "hash", False),
     (re.compile(r"^(mbedtls_md5|MD5_|md5_)"), "MD5", "MD5", "hash", False),
     (re.compile(r"^(mbedtls_ssl_|SSL_(new|connect|accept|CTX_new|read|write)|wolfSSL_(connect|accept)|gnutls_(handshake|init)|tls_|uclient_http_set_ssl_ctx)"), "TLS", "TLS", "protocol", None),
-    (re.compile(r"(?i)(ml_?kem|kyber|OQS_KEM)"), "ML-KEM", "ML-KEM", "kem", False),
-    (re.compile(r"(?i)(ml_?dsa|dilithium|OQS_SIG)"), "ML-DSA", "ML-DSA", "signature", False),
+    (re.compile(r"(?i)(OQS_KEM_classic_mceliece|PQCLEAN_MCELIECE|classic_?mceliece|mceliece(348864|460896|6688128|6960119|8192128))"), "Classic-McEliece", "Classic-McEliece", "kem", False),
+    (re.compile(r"(?i)(OQS_KEM_hqc|PQCLEAN_HQC|^(wc_Hqc|ossl_hqc_|hqc_(128|192|256|1|3|5|kem|pke|rmrs)_))"), "HQC", "HQC", "kem", False),
+    (re.compile(r"(?i)(OQS_SIG_falcon|PQCLEAN_FALCON|fn_?dsa|^(wc_Falcon|ossl_fn_dsa_|falcon_(512|1024|sign|vrfy|verify|keygen|inner)_))"), "FN-DSA", "FN-DSA", "signature", False),
+    (re.compile(r"(?i)(OQS_SIG_(sphincs|slh_?dsa)|PQCLEAN_SPHINCS|ossl_slh_dsa_|wc_(Sphincs|SlhDsa)|slh_?dsa|sphincs)"), "SLH-DSA", "SLH-DSA", "signature", False),
+    (re.compile(r"(?i)(ml_?kem|kyber)"), "ML-KEM", "ML-KEM", "kem", False),
+    (re.compile(r"(?i)(ml_?dsa|dilithium)"), "ML-DSA", "ML-DSA", "signature", False),
 ]
 
 NEEDED_RULES = [
     (re.compile(r"^(libssl|libmbedtls|libwolfssl|libgnutls|libustream-ssl)"), "TLS", "TLS", "protocol", None),
     (re.compile(r"^(libstrongswan|libcharon)"), "IPsec/IKEv2", "IPsec", "protocol", None),
-    (re.compile(r"^(libcrypto|libmbedcrypto|libmbedx509|libsodium|libgcrypt|libnettle|libssh)"), "Crypto-Library", "Library", "other", None),
+    (re.compile(r"^(libcrypto|libmbedcrypto|libmbedx509|libsodium|libgcrypt|libnettle|libssh|liboqs)"), "Crypto-Library", "Library", "other", None),
 ]
 
 
@@ -248,21 +276,120 @@ def canon(obj):
 
 NON_CRYPTO_KMODS = {"crc32c_generic.ko", "crypto_null.ko"}
 
+CDX16_PRIMITIVES = {
+    "drbg", "mac", "block-cipher", "stream-cipher", "signature", "hash",
+    "pke", "xof", "kdf", "key-agree", "kem", "ae", "combiner", "other", "unknown",
+}
+PROTOCOL_TYPE_MAP = {
+    "tls": "tls",
+    "ipsec": "ipsec",
+    "ipsec/ikev2": "ipsec",
+    "ssh": "ssh",
+    "wireguard": "other",
+}
+PQC_LATTICE_FAMILIES = {"ML-KEM", "ML-DSA", "FN-DSA"}
+PQC_CONSERVATIVE_FAMILIES = {"SLH-DSA", "HQC", "Classic-McEliece"}
+PQC_FAMILIES = PQC_LATTICE_FAMILIES | PQC_CONSERVATIVE_FAMILIES
+CLASSICAL_ASYM_FAMILIES = {"RSA", "EC", "ECDSA/ECDH", "ECDH", "EdDSA", "EdDSA/X25519", "DH", "DSA"}
+_HYBRID_MARKER = re.compile(r"(?i)\b(x25519|secp256r1|secp384r1|ed25519|ecdsa|rsa)[-_+]?(?:ml[-_]?kem|kyber|ml[-_]?dsa|dilithium|slh[-_]?dsa|hqc|mceliece)")
+_HYBRID_CLASSICAL_MAP = {"x25519": "ECDH", "secp256r1": "ECDSA/ECDH", "secp384r1": "ECDSA/ECDH", "ed25519": "EdDSA", "ecdsa": "EC", "rsa": "RSA"}
+
+
+def _assess_pqc_readiness(findings):
+    """Classify binary PQC posture, hybrid readiness (BSI), and family diversity."""
+    if not findings:
+        return dict(posture="none", hybrid_ready=False, pqc_families=[], classical_asymmetric_families=[], pqc_diversity="none", note="")
+    pqc_set = {f["family"] for f in findings.values() if f["family"] in PQC_FAMILIES}
+    cls_set = {f["family"] for f in findings.values() if f["qvuln"] is True or f["family"] in CLASSICAL_ASYM_FAMILIES}
+    explicit_hybrid = False
+    for f in findings.values():
+        for e in f.get("ev", []):
+            m = _HYBRID_MARKER.search(e.get("note", ""))
+            if m:
+                explicit_hybrid = True
+                cls_set.add(_HYBRID_CLASSICAL_MAP[m.group(1).lower()])
+    pqc_fams, cls_fams = sorted(pqc_set), sorted(cls_set)
+    has_lat = bool(pqc_set & PQC_LATTICE_FAMILIES)
+    has_cons = bool(pqc_set & PQC_CONSERVATIVE_FAMILIES)
+    diversity = "multi-family" if (has_lat and has_cons) else ("conservative-only" if has_cons else ("lattice-only" if has_lat else "none"))
+    if pqc_fams and (cls_fams or explicit_hybrid):
+        div_label = {"multi-family": "Gitter- & konservative PQC", "conservative-only": "konservative PQC", "lattice-only": "Gitter-PQC"}[diversity]
+        return dict(posture="hybrid-pqc", hybrid_ready=True, pqc_families=pqc_fams, classical_asymmetric_families=cls_fams, pqc_diversity=diversity, note=f"BSI-Hybrid (klassisch + {div_label})")
+    if pqc_fams:
+        note_map = {
+            "lattice-only": "Single-Family-Risiko: nur Gitter-PQC ohne klassisches Backup",
+            "conservative-only": "Nur konservative PQC ohne klassisches Backup",
+            "multi-family": "Multi-Family-PQC (Gitter + konservativ) ohne klassisches Backup",
+        }
+        return dict(posture="pqc-only", hybrid_ready=False, pqc_families=pqc_fams, classical_asymmetric_families=cls_fams, pqc_diversity=diversity, note=note_map[diversity])
+    if cls_fams:
+        return dict(posture="quantum-vulnerable", hybrid_ready=False, pqc_families=[], classical_asymmetric_families=cls_fams, pqc_diversity="none", note="")
+    return dict(posture="symmetric-or-hash-only", hybrid_ready=False, pqc_families=[], classical_asymmetric_families=[], pqc_diversity="none", note="")
+
+
+def _build_crypto_properties(name, family, primitive):
+    """Build a CycloneDX 1.6 compliant cryptoProperties object for a finding."""
+    if primitive == "certificate":
+        props = {"assetType": "certificate"}
+        if "x.509" in (name.lower(), family.lower()):
+            props["certificateProperties"] = {"certificateFormat": "X.509"}
+        return props
+    if primitive == "related-crypto-material":
+        return {"assetType": "related-crypto-material"}
+    if primitive == "protocol":
+        proto_type = PROTOCOL_TYPE_MAP.get(name.lower()) or PROTOCOL_TYPE_MAP.get(family.lower(), "other")
+        return {"assetType": "protocol", "protocolProperties": {"type": proto_type}}
+    alg_prim = primitive if primitive in CDX16_PRIMITIVES else "other"
+    return {"assetType": "algorithm", "algorithmProperties": {"primitive": alg_prim}}
+
+
+def read_target_file(path):
+    """Validate and read a non-empty regular target file as bytes."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"target file not found: {path}")
+    if not os.path.isfile(path):
+        raise ValueError(f"target path is not a regular file: {path}")
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if not data:
+        raise ValueError(f"target file is empty (0 bytes): {path}")
+    return data
+
+
+_EV_KIND_ORDER = {"bytes": 0, "ascii": 1, "symbol": 2, "dt_needed": 3}
+
+
+def _make_occurrence(location, offset, kind, pat_hex, note, section, symbol=None):
+    """Build a deterministic CycloneDX 1.6 occurrence with re-checkable context."""
+    occ = {
+        "location": location,
+        "offset": offset,
+        "additionalContext": json.dumps(
+            {"elf_section": section, "kind": kind, "note": note, "pattern_hex": pat_hex},
+            sort_keys=True,
+        ),
+    }
+    if symbol:
+        occ["symbol"] = symbol
+    return occ
+
 
 def scan(path):
-    data = open(path, "rb").read()
+    data = read_target_file(path)
     fhash = hashlib.sha256(data).hexdigest()
     base = os.path.basename(path)
     findings = {}  # name -> dict
-    def add(name, fam, prim, qv, off, kind, pat_hex, note):
-        f = findings.setdefault(name, dict(family=fam, primitive=prim, qvuln=qv, ev=[], kinds=set(), syms=set()))
+    def add(name, fam, prim, qv, off, kind, pat_hex, note, sym=None):
+        f = findings.setdefault(name, dict(family=fam, primitive=prim, qvuln=qv, ev=[], ev_seen=set(), kinds=set(), syms=set()))
         f["n"] = f.get("n", 0) + 1
         f["kinds"].add(kind)
         if kind == "symbol":
             f["imp" if " imported " in note else "def"] = f.get("imp" if " imported " in note else "def", 0) + 1
-            f["syms"].add(note.split()[-1])
-        if len(f["ev"]) < 8:
-            f["ev"].append(dict(offset=off, kind=kind, pattern=pat_hex, note=note))
+            f["syms"].add(sym or note.split()[-1])
+        ev_key = (off, kind, pat_hex, note)
+        if ev_key not in f["ev_seen"]:
+            f["ev_seen"].add(ev_key)
+            f["ev"].append(dict(offset=off, kind=kind, pattern=pat_hex, note=note, symbol=sym))
     if base not in NON_CRYPTO_KMODS:
         for name, fam, prim, qv, pat, note in SIGS:
             for off in find_all(data, pat, 3):
@@ -275,12 +402,12 @@ def scan(path):
                 if n >= 3:
                     break
         for name, fam, prim, qv, off, sym, how in elf_symbols(path):
-            add(name, fam, prim, qv, off, "symbol", sym.encode().hex(), "dynsym " + how + " " + sym)
+            add(name, fam, prim, qv, off, "symbol", sym.encode().hex(), "dynsym " + how + " " + sym, sym=sym)
     libs = {}
     for m in LIBS.finditer(data):
-        libs.setdefault(m.group(0).decode(), (m.start(), m.group(0)))
+        libs.setdefault(m.group(0).decode(), (m.start(), m.group(0), "ascii", "library string"))
     for need, off in elf_needed(path):
-        libs.setdefault("needs " + need, (off, need.encode()))
+        libs.setdefault("needs " + need, (off, need.encode(), "dt_needed", "DT_NEEDED " + need))
         if base not in NON_CRYPTO_KMODS:
             for rx, asset, fam, prim, qv in NEEDED_RULES:
                 if rx.search(need):
@@ -288,6 +415,8 @@ def scan(path):
                     break
     secs, stripped = elf_info(path)
     for f in findings.values():
+        f["ev"].sort(key=lambda e: (_EV_KIND_ORDER.get(e["kind"], 9), e["offset"], e["pattern"], e["note"]))
+        f["ev"] = f["ev"][:8]
         for e in f["ev"]:
             e["section"] = section_of(secs, e["offset"])
     comps = []
@@ -308,26 +437,33 @@ def scan(path):
             "type": "cryptographic-asset",
             "bom-ref": "crypto/" + name.replace("/", "-"),
             "name": name,
-            "cryptoProperties": ({"assetType": "protocol", "protocolProperties": {"type": "tls"}} if f["primitive"] == "protocol" else {
-                "assetType": "algorithm",
-                "algorithmProperties": {"primitive": f["primitive"]},
-            }),
+            "cryptoProperties": _build_crypto_properties(name, f["family"], f["primitive"]),
             "properties": props,
             "evidence": {"occurrences": [
-                {"location": base, "offset": e["offset"],
-                 "additionalContext": json.dumps({"kind": e["kind"], "pattern_hex": e["pattern"], "note": e["note"], "elf_section": e["section"]})}
+                _make_occurrence(base, e["offset"], e["kind"], e["pattern"], e["note"], e["section"], e.get("symbol"))
                 for e in f["ev"]]},
         })
-    for lib, (off, raw) in libs.items():
+    for lib, (off, raw, kind, note) in sorted(libs.items()):
         comps.append({"type": "library", "name": lib, "bom-ref": "lib/" + lib.replace(" ", "-"),
-                      "evidence": {"occurrences": [{"location": base, "offset": off,
-                                   "additionalContext": json.dumps({"kind": "ascii", "pattern_hex": raw.hex(), "note": "library string or DT_NEEDED"})}]}})
+                      "evidence": {"occurrences": [
+                          _make_occurrence(base, off, kind, raw.hex(), note, section_of(secs, off))]}})
+    readiness = _assess_pqc_readiness(findings)
+    meta_props = [
+        {"name": "cbomscan:elf-stripped", "value": str(stripped).lower()},
+        {"name": "cbomscan:pqc-posture", "value": readiness["posture"]},
+        {"name": "cbomscan:hybrid-ready", "value": str(readiness["hybrid_ready"]).lower()},
+        {"name": "cbomscan:pqc-diversity", "value": readiness["pqc_diversity"]},
+        {"name": "cbomscan:pqc-families", "value": ", ".join(readiness["pqc_families"]) or "none"},
+        {"name": "cbomscan:classical-asymmetric-families", "value": ", ".join(readiness["classical_asymmetric_families"]) or "none"},
+    ]
+    if readiness["note"]:
+        meta_props.append({"name": "cbomscan:pqc-note", "value": readiness["note"]})
     bom = {
         "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
         "serialNumber": "urn:uuid:" + str(uuid.uuid4()),
         "metadata": {"timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                     "tools": {"components": [{"type": "application", "name": "cbomscan", "version": "0.7"}]},
-                     "properties": [{"name": "cbomscan:elf-stripped", "value": str(stripped).lower()}],
+                     "tools": {"components": [{"type": "application", "name": "cbomscan", "version": VERSION}]},
+                     "properties": meta_props,
                      "component": {"type": "file", "name": base, "bom-ref": "target",
                                    "hashes": [{"alg": "SHA-256", "content": fhash}]}},
         "components": comps,
@@ -365,14 +501,26 @@ def _cbom_summary(bom):
     assets = [c for c in bom["components"] if c["type"] == "cryptographic-asset"]
     vuln = [c["name"] for c in assets if _prop(c, "cbomscan:quantum-vulnerable") == "true"]
     needs = [c["name"][6:] for c in bom["components"] if c["type"] == "library" and c["name"].startswith("needs ")]
-    return assets, vuln, needs
+    meta = bom.get("metadata", {})
+    pqc = {
+        "posture": _prop(meta, "cbomscan:pqc-posture", "none"),
+        "hybrid_ready": _prop(meta, "cbomscan:hybrid-ready", "false"),
+        "pqc_families": _prop(meta, "cbomscan:pqc-families", "none"),
+        "pqc_diversity": _prop(meta, "cbomscan:pqc-diversity", "none"),
+        "pqc_note": _prop(meta, "cbomscan:pqc-note", ""),
+    }
+    return assets, vuln, needs, pqc
 
 
 def cmd_scan(a):
-    bom = scan(a.file)
+    try:
+        bom = scan(a.file)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
     write_signed_cbom(bom, a.o, a.key)
-    assets, vuln, _ = _cbom_summary(bom)
-    print(f"{a.file}: {len(assets)} crypto assets, quantum-vulnerable: {', '.join(vuln) or 'none found'}")
+    assets, vuln, _, pqc = _cbom_summary(bom)
+    print(f"{a.file}: {len(assets)} crypto assets, pqc-posture: {pqc['posture']}, quantum-vulnerable: {', '.join(vuln) or 'none found'}")
 
 
 def _non_colliding_files(img_path, off):
@@ -461,10 +609,13 @@ def _extract_image(target, tmpdir):
     raise RuntimeError(f"cannot unpack firmware image: {target}" + (f" ({'; '.join(warns)})" if warns else ""))
 
 
-def iter_elf_files(root_dir):
+def iter_elf_files(root_dir, errors=None):
     """Yield (relpath, fullpath) for all non-symlink ELF files under root_dir."""
     paths = []
-    for r, _, files in os.walk(root_dir, followlinks=False):
+    def _on_walk_error(exc):
+        rel = os.path.relpath(exc.filename, root_dir) if exc.filename else "?"
+        errors.append((rel, str(exc)))
+    for r, _, files in os.walk(root_dir, followlinks=False, onerror=_on_walk_error if errors is not None else None):
         for fn in files:
             p = os.path.join(r, fn)
             if os.path.islink(p) or not os.path.isfile(p):
@@ -473,7 +624,9 @@ def iter_elf_files(root_dir):
                 with open(p, "rb") as fh:
                     if fh.read(4) == b"\x7fELF":
                         paths.append((os.path.relpath(p, root_dir), p))
-            except OSError:
+            except OSError as exc:
+                if errors is not None:
+                    errors.append((os.path.relpath(p, root_dir), str(exc)))
                 continue
     return sorted(paths)
 
@@ -486,26 +639,38 @@ def cmd_scan_image(a):
         scan_root, unpack_warnings = _extract_image(a.target, tmpdir)
         for w in unpack_warnings:
             print(f"WARNING: image partially unpacked ({w})", file=sys.stderr)
-        elfs = iter_elf_files(scan_root)
+        skipped = []
+        elfs = iter_elf_files(scan_root, skipped)
+        for rel, reason in skipped:
+            print(f"WARNING: skipped {rel} ({reason})", file=sys.stderr)
         rows = []
         contains_counts = {}
         uses_counts = {}
         qvuln_counts = {}
+        posture_counts = {}
         for rel, full in elfs:
-            bom = scan(full)
+            try:
+                bom = scan(full)
+            except Exception as exc:
+                skipped.append((rel, str(exc)))
+                print(f"WARNING: skipped {rel} ({exc})", file=sys.stderr)
+                continue
             safe_name = rel.replace(os.sep, "__").replace(" ", "_") + ".cbom.json"
             cbom_path = os.path.join(cbom_dir, safe_name)
             write_signed_cbom(bom, cbom_path, a.key)
-            assets, vuln, needs = _cbom_summary(bom)
+            assets, vuln, needs, pqc = _cbom_summary(bom)
             contains = [c["name"] for c in assets if _prop(c, "cbomscan:origin") == "enthält"]
             uses = [c["name"] for c in assets if _prop(c, "cbomscan:origin") == "nutzt"]
             notes = [f"{c['name']}: {_prop(c, 'cbomscan:note')}" for c in assets if _prop(c, "cbomscan:note")]
+            if pqc["pqc_note"]:
+                notes.append(pqc["pqc_note"])
             for name in contains:
                 contains_counts[name] = contains_counts.get(name, 0) + 1
             for name in uses:
                 uses_counts[name] = uses_counts.get(name, 0) + 1
             for q in vuln:
                 qvuln_counts[q] = qvuln_counts.get(q, 0) + 1
+            posture_counts[pqc["posture"]] = posture_counts.get(pqc["posture"], 0) + 1
             rows.append({
                 "file": rel,
                 "crypto_assets": len(assets),
@@ -514,13 +679,16 @@ def cmd_scan_image(a):
                 "algorithms": "; ".join(c["name"] for c in assets),
                 "quantum_vulnerable_count": len(vuln),
                 "quantum_vulnerable": "; ".join(vuln),
+                "pqc_posture": pqc["posture"],
+                "hybrid_ready": pqc["hybrid_ready"],
+                "pqc_families": "" if pqc["pqc_families"] == "none" else pqc["pqc_families"],
                 "notes": "; ".join(notes),
                 "needs": "; ".join(needs),
                 "cbom_file": os.path.join("cboms", safe_name),
             })
     csv_path = os.path.join(a.o, "summary.csv")
     with open(csv_path, "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=["file", "crypto_assets", "contains", "uses", "algorithms", "quantum_vulnerable_count", "quantum_vulnerable", "notes", "needs", "cbom_file"])
+        w = csv.DictWriter(fh, fieldnames=["file", "crypto_assets", "contains", "uses", "algorithms", "quantum_vulnerable_count", "quantum_vulnerable", "pqc_posture", "hybrid_ready", "pqc_families", "notes", "needs", "cbom_file"])
         w.writeheader()
         w.writerows(rows)
     md_path = os.path.join(a.o, "summary.md")
@@ -531,34 +699,70 @@ def cmd_scan_image(a):
     if unpack_warnings:
         lines.append("> **WARNING: Image only partially unpacked:** " + " | ".join(unpack_warnings))
         lines.append("")
+    if skipped:
+        sample = ", ".join(f"`{rel}` ({err})" for rel, err in skipped[:10])
+        more = f" (+{len(skipped) - 10} more)" if len(skipped) > 10 else ""
+        lines.append(f"> **WARNING: Skipped {len(skipped)} unreadable/failed file(s):** {sample}{more}")
+        lines.append("")
     lines += [
-        f"- ELF files scanned: **{len(elfs)}**",
+        f"- ELF files scanned: **{len(rows)}**",
         f"- ELF files with crypto findings: **{sum(1 for r in rows if r['crypto_assets'] > 0)}** (enthält selbst: **{n_contains}**, nutzt nur über DT_NEEDED: **{n_uses_only}**)",
         f"- Algorithm counts (enthält / selbst im Programm): {', '.join(f'{k}: {v}' for k, v in sorted(contains_counts.items())) or 'none'}",
         f"- Algorithm counts (nutzt / nur über DT_NEEDED): {', '.join(f'{k}: {v}' for k, v in sorted(uses_counts.items())) or 'none'}",
         f"- Quantum-vulnerable counts (files): {', '.join(f'{k}: {v}' for k, v in sorted(qvuln_counts.items())) or 'none'}",
+        f"- PQC posture counts (files): {', '.join(f'{k}: {v}' for k, v in sorted(posture_counts.items())) or 'none'}",
         "",
-        "| File | Crypto assets | Enthält | Nutzt (DT_NEEDED) | Quantum-vulnerable | Hinweise | Needs |",
-        "|---|---|---|---|---|---|---|",
+        "| File | Crypto assets | Enthält | Nutzt (DT_NEEDED) | Quantum-vulnerable | PQC-Posture | Hinweise | Needs |",
+        "|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         if r["crypto_assets"] > 0 or r["needs"]:
-            lines.append(f"| `{r['file']}` | {r['crypto_assets']} | {r['contains'] or '–'} | {r['uses'] or '–'} | {r['quantum_vulnerable'] or '–'} | {r['notes'] or '–'} | {r['needs'] or '–'} |")
+            lines.append(f"| `{r['file']}` | {r['crypto_assets']} | {r['contains'] or '–'} | {r['uses'] or '–'} | {r['quantum_vulnerable'] or '–'} | {r['pqc_posture']} | {r['notes'] or '–'} | {r['needs'] or '–'} |")
     with open(md_path, "w") as fh:
         fh.write("\n".join(lines) + "\n")
-    print(f"{target_name}: {len(elfs)} ELF files, {sum(1 for r in rows if r['crypto_assets'] > 0)} with crypto (enthält: {n_contains}, nur nutzt: {n_uses_only}), summary in {a.o}")
+    skip_note = f", skipped: {len(skipped)}" if skipped else ""
+    print(f"{target_name}: {len(rows)} ELF files, {sum(1 for r in rows if r['crypto_assets'] > 0)} with crypto (enthält: {n_contains}, nur nutzt: {n_uses_only}){skip_note}, summary in {a.o}")
+
+
+def _verify_occurrence(data, occ):
+    """Return True iff occ carries valid, in-bounds evidence matching data."""
+    off = occ.get("offset")
+    ctx_raw = occ.get("additionalContext")
+    if isinstance(off, bool) or not isinstance(off, int) or off < 0 or not isinstance(ctx_raw, str):
+        return False
+    try:
+        ctx = json.loads(ctx_raw)
+        pat_hex = ctx["pattern_hex"]
+        if not isinstance(pat_hex, str) or not pat_hex:
+            return False
+        pat = bytes.fromhex(pat_hex)
+    except (ValueError, KeyError, TypeError):
+        return False
+    if not pat or off + len(pat) > len(data) or data[off:off + len(pat)] != pat:
+        return False
+    sym = occ.get("symbol")
+    if sym is not None and (not isinstance(sym, str) or sym.encode() != pat):
+        return False
+    return True
 
 
 def cmd_verify(a):
-    bom = json.load(open(a.cbom))
-    s = json.load(open(a.cbom + ".sig"))
+    try:
+        with open(a.cbom) as fh:
+            bom = json.load(fh)
+        with open(a.cbom + ".sig") as fh:
+            s = json.load(fh)
+        with open(a.target, "rb") as fh:
+            data = fh.read()
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
     ok = True
     try:
         Ed25519PublicKey.from_public_bytes(base64.b64decode(s["publicKey"])).verify(base64.b64decode(s["signature"]), canon(bom))
         print("signature: OK")
     except Exception:
         print("signature: INVALID"); ok = False
-    data = open(a.target, "rb").read()
     want = bom["metadata"]["component"]["hashes"][0]["content"]
     if hashlib.sha256(data).hexdigest() != want:
         print("target hash: MISMATCH"); ok = False
@@ -567,18 +771,16 @@ def cmd_verify(a):
     bad = tot = 0
     for c in bom["components"]:
         for o in c.get("evidence", {}).get("occurrences", []):
-            ctx = o.get("additionalContext")
-            if not ctx:
-                continue
-            ctx = json.loads(ctx); pat = bytes.fromhex(ctx["pattern_hex"]); tot += 1
-            if data[o["offset"]:o["offset"] + len(pat)] != pat:
-                bad += 1; print("evidence FAIL:", c["name"], o["offset"])
+            tot += 1
+            if not _verify_occurrence(data, o):
+                bad += 1; print("evidence FAIL:", c.get("name", "?"), o.get("offset"))
     print(f"evidence: {tot - bad}/{tot} re-checked against the bytes")
     sys.exit(0 if ok and bad == 0 else 1)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
+    ap.add_argument("--version", action="version", version=f"cbomscan {VERSION}")
     sp = ap.add_subparsers(dest="c", required=True)
     s = sp.add_parser("scan"); s.add_argument("file"); s.add_argument("-o", required=True); s.add_argument("--key", default="signing.pem"); s.set_defaults(f=cmd_scan)
     si = sp.add_parser("scan-image"); si.add_argument("target"); si.add_argument("-o", required=True); si.add_argument("--key", default="signing.pem"); si.set_defaults(f=cmd_scan_image)
